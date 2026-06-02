@@ -17,7 +17,7 @@ data "aws_iam_policy_document" "ec2_assume_role" {
 resource "aws_iam_role" "hermes_bedrock" {
   name               = "hermes-agent-bedrock-role"
   assume_role_policy = data.aws_iam_policy_document.ec2_assume_role.json
-  description        = "IAM role for Hermes Agent EC2 — Bedrock access + SSM Session Manager"
+  description        = "IAM role for Hermes Agent EC2 - Bedrock access + SSM Session Manager"
 
   tags = {
     Name    = "hermes-agent-bedrock-role"
