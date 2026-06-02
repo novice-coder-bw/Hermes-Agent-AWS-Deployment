@@ -2,16 +2,15 @@
 # terraform.tfvars.example
 # Copy this file to terraform.tfvars and fill in your values.
 # terraform.tfvars is git-ignored to keep secrets out of version control.
+#
+# NOTE: your_ip_cidr is injected automatically by deploy.sh / deploy.ps1.
+#       You do NOT need to set it here unless you want to override it manually.
 # ─────────────────────────────────────────────────────────────────────────────
 
 aws_region   = "us-east-1"
 project_name = "hermes-agent"
 
-# Your public IP in CIDR notation — find it at https://checkip.amazonaws.com
-# Example: your_ip_cidr = "203.0.113.42/32"
-your_ip_cidr = "YOUR_PUBLIC_IP/32"
-
-# Name of an existing EC2 key pair (leave empty "" to skip key-pair SSH access)
+# Name of an existing EC2 key pair (leave empty "" to skip — use Session Manager instead)
 key_pair_name = ""
 
 # VPC / subnets

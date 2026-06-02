@@ -1,12 +1,12 @@
 # Deploy Hermes Agent on AWS
 
-A one-click Terraform setup that spins up an EC2 instance running **Hermes Agent** backed by **Amazon Bedrock**, inside a properly structured VPC — ready in minutes.
+A one-click Terraform setup that provisions an EC2 instance on AWS, ready for you to install and run **Hermes Agent** backed by **Amazon Bedrock**. Your public IP is detected automatically — no manual config required.
 
 ---
 
 ## What Is Hermes Agent?
 
-[Hermes Agent](https://github.com/NousResearch/hermes-agent) is an open-source autonomous AI agent by NousResearch. It can browse the web, write and run code, manage files, and complete multi-step tasks — all powered by a large language model. On AWS, Bedrock provides the model layer (Claude, Llama, Mistral, and more) with IAM-native authentication and no API keys required.
+[Hermes Agent](https://github.com/NousResearch/hermes-agent) is an open-source autonomous AI agent by NousResearch. It can browse the web, write and run code, manage files, and complete multi-step tasks — all powered by a large language model. On AWS, Bedrock provides the model layer (Claude, Llama, Mistral, and more) with IAM-native authentication and no API keys needed.
 
 ---
 
@@ -25,7 +25,7 @@ Public Subnet (10.0.1.0/24)
             │
             ▼
     Private Subnet (10.0.2.0/24)
-        (future workloads)
+        (reserved for future workloads)
 ```
 
 **AWS resources created:**
@@ -36,12 +36,12 @@ Public Subnet (10.0.1.0/24)
 | Public Subnet | `10.0.1.0/24` |
 | Private Subnet | `10.0.2.0/24` |
 | Internet Gateway | Attached to VPC |
-| NAT Gateway | In public subnet, EIP attached |
-| Route Tables | Public → IGW, Private → NAT |
-| Security Group | SSH/HTTPS/8080 restricted |
+| NAT Gateway | In public subnet with Elastic IP |
+| Route Tables | Public → IGW, Private → NAT GW |
+| Security Group | SSH / HTTPS / port 8080 — restricted to your IP |
 | IAM Role | `hermes-agent-bedrock-role` |
 | EC2 Instance | `t3.small`, Ubuntu 24.04 LTS, 20 GB gp3 |
-| VPC Endpoints | SSM, SSMMessages, EC2Messages |
+| VPC Endpoints | SSM, SSMMessages, EC2Messages (for Session Manager) |
 
 ---
 
@@ -49,9 +49,11 @@ Public Subnet (10.0.1.0/24)
 
 | Type | Port | Source | Purpose |
 |---|---|---|---|
-| SSH | 22 | Your IP | Terminal access |
+| SSH | 22 | Your IP (auto-detected) | Terminal access |
 | HTTPS | 443 | 0.0.0.0/0 | Web access |
-| Custom TCP | 8080 | Your IP | Hermes Web Dashboard |
+| Custom TCP | 8080 | Your IP (auto-detected) | Hermes Web Dashboard |
+
+Your public IP is fetched automatically from `https://checkip.amazonaws.com` at deploy time — you never need to hard-code it.
 
 ---
 
@@ -66,7 +68,7 @@ The EC2 instance assumes this role at launch. It has two policies:
 
 ## Prerequisites
 
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) ≥ 1.3
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.3
 - [AWS CLI](https://aws.amazon.com/cli/) configured (`aws configure`)
 - An AWS account with Bedrock foundation models enabled in your region
 
@@ -74,56 +76,76 @@ The EC2 instance assumes this role at launch. It has two policies:
 
 ## Quick Start
 
-### 1. Clone and configure
+### 1. Clone the repo
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/yeshwanthlm/Deploy-Hermes-Agent-on-AWS.git
 cd Deploy-Hermes-Agent-on-AWS
+```
 
-# Copy the example vars file
+### 2. (Optional) Edit config
+
+```bash
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+# Edit to change region, AZ, key pair name, etc.
 ```
 
-Edit `terraform/terraform.tfvars`:
+### 3. Deploy
 
-```hcl
-aws_region    = "us-east-1"
-your_ip_cidr  = "YOUR_PUBLIC_IP/32"   # get it: curl checkip.amazonaws.com
-key_pair_name = ""                     # optional — leave empty to use Session Manager only
-```
-
-### 2. Deploy
-
+**Linux / macOS / WSL2:**
 ```bash
 ./scripts/deploy.sh
 ```
 
-The script will:
-1. Check your AWS credentials
-2. Run `terraform init`, `validate`, `plan`
-3. Ask for confirmation, then apply
+**Windows (PowerShell):**
+```powershell
+.\scripts\deploy.ps1
+```
 
-### 3. Connect
+The deploy script will:
+- Verify AWS credentials
+- Detect your current public IP automatically
+- Run `terraform init` → `validate` → `plan` → `apply`
+- Print the instance IP, Session Manager URL, and dashboard URL
+
+---
+
+## Connect to the Instance
 
 **Option A — Session Manager (no key pair needed):**
-
 ```bash
 aws ssm start-session --target <instance-id> --region us-east-1
 ```
+Or click the Session Manager URL printed at the end of the deploy output.
 
-Or open the URL printed in the deploy output in your browser.
-
-**Option B — SSH:**
-
+**Option B — SSH (if you configured a key pair):**
 ```bash
 ssh -i ~/.ssh/your-key.pem ubuntu@<public-ip>
 ```
 
-### 4. Run Hermes Agent
+---
 
+## Install Hermes Agent on the Instance
+
+Once connected to the EC2 instance, run the official quick install:
+
+**Linux / macOS / WSL2:**
 ```bash
-# On the EC2 instance
-hermes-agent --provider bedrock --region us-east-1
+curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash
+source ~/.bashrc
+hermes
+```
+
+**Windows (native PowerShell — if running Hermes locally instead):**
+```powershell
+iex (irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1)
+```
+
+After install, configure Bedrock as the provider:
+```bash
+hermes model        # select Amazon Bedrock
+hermes setup        # full setup wizard
+hermes              # start chatting
 ```
 
 Open the dashboard at `http://<public-ip>:8080`.
@@ -132,11 +154,17 @@ Open the dashboard at `http://<public-ip>:8080`.
 
 ## Destroy
 
+**Linux / macOS / WSL2:**
 ```bash
 ./scripts/destroy.sh
 ```
 
-This removes every resource created — EC2, VPC, NAT Gateway, IAM role, and all related components. Nothing is left running to incur charges.
+**Windows (PowerShell):**
+```powershell
+.\scripts\destroy.ps1
+```
+
+This removes every resource — EC2, VPC, NAT Gateway, IAM role, and all related components. Nothing is left running to incur charges.
 
 ---
 
@@ -147,26 +175,26 @@ This removes every resource created — EC2, VPC, NAT Gateway, IAM role, and all
 ├── README.md
 ├── .gitignore
 ├── scripts/
-│   ├── deploy.sh        # One-click deploy
-│   └── destroy.sh       # One-click destroy
+│   ├── deploy.sh        # Deploy — Linux/macOS/WSL2
+│   ├── deploy.ps1       # Deploy — Windows PowerShell
+│   ├── destroy.sh       # Destroy — Linux/macOS/WSL2
+│   └── destroy.ps1      # Destroy — Windows PowerShell
 └── terraform/
-    ├── main.tf           # Provider + AMI data source
-    ├── variables.tf      # All input variables
-    ├── vpc.tf            # VPC, subnets, IGW, NAT, routes, VPC endpoints
-    ├── security_group.tf # EC2 security group
-    ├── iam.tf            # IAM role, policies, instance profile
-    ├── ec2.tf            # EC2 instance
-    ├── outputs.tf        # Key outputs (IP, URLs, IDs)
-    ├── terraform.tfvars.example
-    └── templates/
-        └── userdata.sh   # Bootstrap: SSM agent, Node.js, AWS CLI, Hermes
+    ├── main.tf                    # Provider + Ubuntu 24.04 AMI lookup
+    ├── variables.tf               # All input variables
+    ├── vpc.tf                     # VPC, subnets, IGW, NAT GW, routes, VPC endpoints
+    ├── security_group.tf          # EC2 security group
+    ├── iam.tf                     # IAM role, policies, instance profile
+    ├── ec2.tf                     # EC2 instance
+    ├── outputs.tf                 # Key outputs (IP, URLs, IDs)
+    └── terraform.tfvars.example   # Example config — copy to terraform.tfvars
 ```
 
 ---
 
 ## Enable Bedrock Models
 
-Before running Hermes, make sure the models you want are enabled in your AWS account:
+Before running Hermes, enable models in your AWS account:
 
 1. Open the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/)
 2. Go to **Model access** → **Manage model access**
@@ -181,25 +209,30 @@ Before running Hermes, make sure the models you want are enabled in your AWS acc
 |---|---|
 | EC2 t3.small | ~$15 |
 | NAT Gateway | ~$32 + data transfer |
-| EIP (while attached) | $0 |
-| VPC Endpoints (×3) | ~$22 |
 | EBS 20 GB gp3 | ~$1.60 |
+| VPC Endpoints (x3) | ~$22 |
 
-> Destroy when not in use to avoid ongoing charges. The NAT Gateway and VPC endpoints are the largest cost drivers.
+> Destroy when not in use to avoid ongoing charges. The NAT Gateway and VPC endpoints are the biggest cost drivers.
 
 ---
 
 ## Troubleshooting
 
 **Session Manager won't connect**
-- Wait 2–3 minutes after launch for the SSM agent to register
-- Check the EC2 IAM instance profile includes `AmazonSSMManagedInstanceCore`
-- Verify the VPC endpoints for SSM are in the same subnet as the instance
+- Wait 2-3 minutes after launch for the SSM agent to register
+- Confirm the IAM instance profile includes `AmazonSSMManagedInstanceCore`
+- Check the VPC endpoints for SSM are active
 
 **Bedrock permission denied**
-- Confirm the IAM role is attached to the instance profile
+- Confirm the IAM role is attached to the instance
 - Confirm the model is enabled in Bedrock Model Access
 
 **Can't reach port 8080**
-- Confirm `your_ip_cidr` in `terraform.tfvars` matches your current public IP
-- Hermes must be running on the instance on port 8080
+- Your IP may have changed since deploy — re-run `./scripts/deploy.sh` to update the security group rule with your current IP
+- Confirm Hermes is running on port 8080 on the instance
+
+**Windows: execution policy error**
+- Run PowerShell as Administrator and execute:
+  ```powershell
+  Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+  ```

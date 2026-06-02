@@ -53,8 +53,6 @@ variable "key_pair_name" {
 }
 
 variable "your_ip_cidr" {
-  description = "Your public IP in CIDR notation for SSH / dashboard access (e.g. 1.2.3.4/32)"
+  description = "Your public IP in CIDR notation — auto-detected by deploy scripts, or pass manually (e.g. 1.2.3.4/32)"
   type        = string
-  # Replace with your actual IP or pass via -var / terraform.tfvars
-  default     = "0.0.0.0/0"
 }

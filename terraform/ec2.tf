@@ -26,11 +26,6 @@ resource "aws_instance" "hermes_agent" {
     }
   }
 
-  # User-data bootstraps SSM agent + basic tooling
-  user_data = base64encode(templatefile("${path.module}/templates/userdata.sh", {
-    project_name = var.project_name
-  }))
-
   metadata_options {
     # IMDSv2 enforced — security best practice
     http_tokens                 = "required"
