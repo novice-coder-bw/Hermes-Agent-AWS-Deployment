@@ -1,4 +1,6 @@
 # Deploy Hermes Agent on AWS
+<img width="1920" height="1080" alt="Hermes Agent on AWS" src="https://github.com/user-attachments/assets/3f545bcc-d757-439d-a25f-16ef15e633d1" />
+
 
 A one-click Terraform setup that provisions an EC2 instance on AWS, ready for you to install and run **Hermes Agent** backed by **Amazon Bedrock**.
 
