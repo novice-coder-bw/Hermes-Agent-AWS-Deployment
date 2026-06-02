@@ -1,6 +1,6 @@
 # Deploy Hermes Agent on AWS
 
-A one-click Terraform setup that provisions an EC2 instance on AWS, ready for you to install and run **Hermes Agent** backed by **Amazon Bedrock**. Your public IP is detected automatically — no manual config required.
+A one-click Terraform setup that provisions an EC2 instance on AWS, ready for you to install and run **Hermes Agent** backed by **Amazon Bedrock**.
 
 ---
 
