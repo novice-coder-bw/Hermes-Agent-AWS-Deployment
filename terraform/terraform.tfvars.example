@@ -1,24 +1,22 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # terraform.tfvars.example
-# Copy this file to terraform.tfvars and fill in your values.
-# terraform.tfvars is git-ignored to keep secrets out of version control.
+# Copy to terraform.tfvars and fill in your values (git-ignored).
 #
-# NOTE: your_ip_cidr is injected automatically by deploy.sh / deploy.ps1.
-#       You do NOT need to set it here unless you want to override it manually.
+# NOTE: your_ip_cidr is injected automatically by deploy.sh / destroy.sh.
+#       Only set it here if you want to override it manually.
 # ─────────────────────────────────────────────────────────────────────────────
 
 aws_region   = "us-east-1"
 project_name = "hermes-agent"
 
-# Name of an existing EC2 key pair (leave empty "" to skip — use Session Manager instead)
-key_pair_name = ""
+# REQUIRED: name of an existing EC2 key pair (create it in the EC2 console)
+key_pair_name = "hermes-key"
 
-# VPC / subnets
-vpc_cidr            = "10.0.0.0/16"
-public_subnet_cidr  = "10.0.1.0/24"
-private_subnet_cidr = "10.0.2.0/24"
-availability_zone   = "us-east-1a"
+# Network
+vpc_cidr           = "10.0.0.0/16"
+public_subnet_cidr = "10.0.1.0/24"
+availability_zone  = "us-east-1a"
 
 # Instance
-instance_type = "t3.small"
+instance_type = "t4g.small"
 volume_size   = 20

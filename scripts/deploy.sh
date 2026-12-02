@@ -1,92 +1,80 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# deploy.sh — One-click deploy for Hermes Agent on AWS
-# Platforms: Linux, macOS, WSL2
-# Usage:     ./scripts/deploy.sh [--auto-approve]
+# deploy.sh — Deploy Hermes Agent on AWS (run from AWS CloudShell)
+# Usage:  ./scripts/deploy.sh [--auto-approve] [--ip <cidr-or-ip>]
+#
+# IP handling: by default your public IP is auto-detected. NOTE: in CloudShell
+# that is CloudShell's IP, not your phone's. Pass --ip (or set YOUR_IP_CIDR)
+# with your phone's public IP if you need to SSH from Termius.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TF_DIR="$SCRIPT_DIR/../terraform"
-AUTO_APPROVE="${1:-}"
 
-# ── Colour helpers ─────────────────────────────────────────────────────────────
+AUTO_APPROVE=""
+YOUR_IP_CIDR="${YOUR_IP_CIDR:-}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --auto-approve) AUTO_APPROVE="yes"; shift ;;
+    --ip)           YOUR_IP_CIDR="${2:?--ip needs a value}"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 info()  { echo -e "${GREEN}[INFO]${NC}  $*"; }
 warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
 error() { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 step()  { echo -e "${CYAN}[STEP]${NC}  $*"; }
 
-# ── Pre-flight checks ──────────────────────────────────────────────────────────
-command -v terraform >/dev/null 2>&1 || error "Terraform not found. Install: https://developer.hashicorp.com/terraform/downloads"
-command -v aws       >/dev/null 2>&1 || error "AWS CLI not found. Install: https://aws.amazon.com/cli/"
-command -v curl      >/dev/null 2>&1 || error "curl not found. Please install curl."
+command -v terraform >/dev/null 2>&1 || error "Terraform not found."
+command -v aws       >/dev/null 2>&1 || error "AWS CLI not found."
+command -v curl      >/dev/null 2>&1 || error "curl not found."
 
 step "Verifying AWS credentials..."
-aws sts get-caller-identity --output table || error "AWS credentials not configured. Run: aws configure"
+aws sts get-caller-identity --output table || error "AWS credentials not available."
 
-# ── Auto-detect your public IP ─────────────────────────────────────────────────
-step "Detecting your public IP address..."
-YOUR_IP=$(curl -sf https://checkip.amazonaws.com | tr -d '[:space:]')
-
-if [[ -z "$YOUR_IP" ]]; then
-  error "Could not detect your public IP. Check your internet connection."
+# ── Allowed CIDR ──────────────────────────────────────────────────────────────
+if [[ -z "$YOUR_IP_CIDR" ]]; then
+  step "Detecting your public IP address..."
+  YOUR_IP=$(curl -sf https://checkip.amazonaws.com | tr -d '[:space:]' || true)
+  [[ "$YOUR_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || error "Could not detect a valid IPv4 address (got '$YOUR_IP'). Use --ip."
+  YOUR_IP_CIDR="${YOUR_IP}/32"
+  warn "Auto-detected ${YOUR_IP_CIDR}. If this is CloudShell's IP, Termius on your phone will be blocked — re-run with --ip <phone-ip>."
+elif [[ "$YOUR_IP_CIDR" != */* ]]; then
+  YOUR_IP_CIDR="${YOUR_IP_CIDR}/32"
 fi
+info "Allowed CIDR (SSH + 8080): ${YOUR_IP_CIDR}"
 
-# Basic IPv4 validation
-if ! echo "$YOUR_IP" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
-  error "Unexpected IP format returned: '$YOUR_IP'. Got an IPv6 or invalid address?"
-fi
-
-YOUR_IP_CIDR="${YOUR_IP}/32"
-info "Your public IP: ${YOUR_IP_CIDR}"
-
-# ── tfvars setup ──────────────────────────────────────────────────────────────
+# ── tfvars ────────────────────────────────────────────────────────────────────
 if [[ ! -f "$TF_DIR/terraform.tfvars" ]]; then
   warn "terraform.tfvars not found — copying from example."
   cp "$TF_DIR/terraform.tfvars.example" "$TF_DIR/terraform.tfvars"
-  info "Created terraform/terraform.tfvars. Edit it to change region/key pair/AZ if needed."
+  warn "Using key_pair_name from the example. Edit terraform/terraform.tfvars if your key pair has a different name."
 fi
 
 # ── Terraform ─────────────────────────────────────────────────────────────────
 cd "$TF_DIR"
 
-step "Initialising Terraform..."
-terraform init -upgrade
+step "Initialising Terraform (S3 backend)..."
+terraform init -input=false || error "terraform init failed. Did you create the S3 state bucket named in main.tf? See README."
 
-step "Validating configuration..."
+step "Validating..."
 terraform validate
 
-step "Planning deployment (IP: ${YOUR_IP_CIDR})..."
-terraform plan \
-  -var="your_ip_cidr=${YOUR_IP_CIDR}" \
-  -out=tfplan
+step "Planning..."
+terraform plan -var="your_ip_cidr=${YOUR_IP_CIDR}" -out=tfplan
 
-if [[ "$AUTO_APPROVE" == "--auto-approve" ]]; then
-  step "Applying (auto-approved)..."
-  terraform apply tfplan
-else
-  echo ""
+if [[ -z "$AUTO_APPROVE" ]]; then
   echo -e "${YELLOW}Review the plan above. Press Enter to apply or Ctrl-C to cancel.${NC}"
   read -r
-  terraform apply tfplan
 fi
-
+terraform apply tfplan
 rm -f tfplan
 
 echo ""
-echo -e "${GREEN}════════════════════════════════════════════════${NC}"
-info "Deployment complete! Key outputs:"
-echo ""
+info "Deployment complete."
 terraform output
-echo -e "${GREEN}════════════════════════════════════════════════${NC}"
 echo ""
-info "Connect via Session Manager:"
-terraform output -raw session_manager_url
-echo ""
-info "Or SSH (if key pair configured):"
-echo "  ssh -i ~/.ssh/<your-key>.pem ubuntu@$(terraform output -raw instance_public_ip)"
-echo ""
-info "Hermes dashboard (after installing Hermes on the instance):"
-terraform output -raw hermes_dashboard_url
-echo ""
+warn "No Elastic IP: the public IP changes on every stop/start. Get the current one from the EC2 console."

@@ -1,5 +1,5 @@
 variable "aws_region" {
-  description = "AWS region to deploy resources"
+  description = "AWS region to deploy resources (must match the backend region unless you edit main.tf)"
   type        = string
   default     = "us-east-1"
 }
@@ -22,22 +22,16 @@ variable "public_subnet_cidr" {
   default     = "10.0.1.0/24"
 }
 
-variable "private_subnet_cidr" {
-  description = "CIDR block for the private subnet"
-  type        = string
-  default     = "10.0.2.0/24"
-}
-
 variable "availability_zone" {
-  description = "Availability zone for subnets"
+  description = "Availability zone for the subnet"
   type        = string
   default     = "us-east-1a"
 }
 
 variable "instance_type" {
-  description = "EC2 instance type"
+  description = "EC2 instance type (ARM64 / Graviton)"
   type        = string
-  default     = "t3.small"
+  default     = "t4g.small"
 }
 
 variable "volume_size" {
@@ -47,12 +41,16 @@ variable "volume_size" {
 }
 
 variable "key_pair_name" {
-  description = "Name of an existing EC2 key pair for SSH access (leave empty to skip)"
+  description = "Name of an existing EC2 key pair — required, SSH (Termius) is the only way in"
   type        = string
-  default     = ""
+
+  validation {
+    condition     = length(var.key_pair_name) > 0
+    error_message = "key_pair_name is required. Create a key pair in the EC2 console first (see README)."
+  }
 }
 
 variable "your_ip_cidr" {
-  description = "Your public IP in CIDR notation — auto-detected by deploy scripts, or pass manually (e.g. 1.2.3.4/32)"
+  description = "CIDR allowed to reach SSH (22) and 8080 — auto-detected by deploy.sh, or pass manually (e.g. 1.2.3.4/32)"
   type        = string
 }
