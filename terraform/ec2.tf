@@ -3,7 +3,7 @@
 # No IAM role, no Elastic IP: the public IP changes on every stop/start.
 # ─────────────────────────────────────────────
 resource "aws_instance" "hermes_agent" {
-  ami                    = data.aws_ami.ubuntu_24_04_arm64.id
+  ami                    = var.ami_id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.hermes_agent.id]

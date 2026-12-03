@@ -1,6 +1,6 @@
 # Hermes Agent on AWS — Ultra-Low-Cost Edition
 
-Minimal Terraform setup for running [Hermes Agent](https://github.com/NousResearch/hermes-agent) on a single `t4g.small` (ARM64) EC2 instance, built to stretch a **$100 AWS Free Plan / credit budget to ~5–6 months**.
+Minimal Terraform setup (default region: **`eu-north-1`**, Stockholm) for running [Hermes Agent](https://github.com/NousResearch/hermes-agent) on a single `t4g.small` (ARM64) EC2 instance, built to stretch a **$100 AWS Free Plan / credit budget to ~5–6 months**.
 
 Designed for a **mobile-only workflow**: Terraform runs from **AWS CloudShell**, you manage the box with **Termius** (SSH) and the **AWS Console** app.
 
@@ -25,7 +25,7 @@ Public Subnet (10.0.1.0/24)
 | Public subnet | `10.0.1.0/24` |
 | Internet Gateway + public route table | Default route to IGW |
 | Security group | SSH (22) and Custom TCP (8080) from `your_ip_cidr` only |
-| EC2 | `t4g.small`, Ubuntu 24.04 **ARM64**, 20 GB encrypted gp3, IMDSv2 |
+| EC2 | `t4g.small`, Ubuntu 24.04 **ARM64** (pinned `ami_id`), 20 GB encrypted gp3, IMDSv2 |
 | Terraform state | S3 bucket (no DynamoDB locking) |
 
 **Deliberately not included:** NAT Gateway, Elastic IP, private subnet, VPC endpoints, IAM role / instance profile, Bedrock, Session Manager, HTTPS rule. LLM access uses **external API keys** (Gemini, NVIDIA, etc.) over the instance's normal outbound internet access.
@@ -51,11 +51,12 @@ Your **own** IP matters too: the security group only admits `your_ip_cidr`. Mobi
 
 1. **Create the Terraform state bucket** (Terraform cannot create its own backend). Bucket names are globally unique, so pick your own and put it in `terraform/main.tf` (`backend "s3" { bucket = ... }`):
    ```bash
-   aws s3api create-bucket --bucket YOUR-UNIQUE-BUCKET-NAME --region us-east-1
+   aws s3api create-bucket --bucket YOUR-UNIQUE-BUCKET-NAME --region eu-north-1 \
+     --create-bucket-configuration LocationConstraint=eu-north-1
    aws s3api put-bucket-versioning --bucket YOUR-UNIQUE-BUCKET-NAME \
      --versioning-configuration Status=Enabled
    ```
-   The default `hermes-agent-tfstate` is almost certainly taken — change it. The backend region is `us-east-1`; if you use another region, edit both `main.tf` and `aws_region`/`availability_zone`.
+   The default `hermes-agent-tfstate` is almost certainly taken — change it. The default region is `eu-north-1` (`eu-north-1a`); if you use another region, edit the backend `region` in `main.tf` plus `aws_region`/`availability_zone` in `terraform.tfvars`.
 2. **Create an EC2 key pair** (EC2 console → Key Pairs → Create, type ED25519 or RSA, `.pem`). Download the private key and import it into Termius. Put the key pair's name in `terraform/terraform.tfvars` as `key_pair_name`. SSH is the only way into the instance.
 3. **Gemini / NVIDIA (or other) API keys** — keep them handy to configure Hermes on the instance.
 
@@ -71,10 +72,19 @@ cd Hermes-Agent-AWS-Deployment
 cp terraform/terraform.tfvars.example terraform/terraform.tfvars
 # set key_pair_name (and anything else) in terraform/terraform.tfvars
 
+chmod +x scripts/*.sh   # only needed if the executable bit was lost
 ./scripts/deploy.sh
 ```
 
-The script verifies credentials, detects your IP, runs `init → validate → plan → apply`, and prints outputs. Add `--auto-approve` to skip the prompt.
+The script verifies credentials, detects your IP, pins the AMI (below), runs `init → validate → plan → apply`, and prints outputs. Add `--auto-approve` to skip the prompt.
+
+### AMI is pinned (no `most_recent` lookup)
+
+Terraform no longer looks up the newest Ubuntu image, so a new Canonical release can never cause an instance replacement (and disk wipe) on a later apply. The AMI is the `ami_id` variable:
+
+- On the first deploy, `deploy.sh` resolves the current official Ubuntu 24.04 ARM64 AMI for your region from Canonical's public SSM parameter and **writes it into `terraform/terraform.tfvars`**; every later run reuses it.
+- To choose it yourself, set `ami_id = "ami-..."` in `terraform.tfvars`, or `export AMI_ID=ami-...` before the first deploy.
+- If you lose `terraform.tfvars` (CloudShell reset), copy the instance's current AMI ID from the EC2 console back into it before re-running, otherwise a fresh lookup may pick a newer image and replace the instance — always read the plan.
 
 > **CloudShell IP caveat:** auto-detection returns the IP of *where the script runs* — CloudShell, not your phone. To allow your phone, pass its public IP (visit `checkip.amazonaws.com` in your phone's browser):
 > ```bash
@@ -109,7 +119,7 @@ Dashboard: `http://<current-public-ip>:8080` (from the allowed IP only).
 
 | Item | Approx. monthly (running 24/7) |
 |---|---|
-| EC2 `t4g.small` (us-east-1, on-demand) | ~$12.30 |
+| EC2 `t4g.small` (on-demand; price varies by region, check `eu-north-1`) | ~$12–13 |
 | EBS 20 GB gp3 | ~$1.60 |
 | Public IPv4 address (in-use) | ~$3.65 |
 | **Total** | **~$13–15 (≈$17–18 with the public IPv4 charge)** |
@@ -139,11 +149,12 @@ Removes the EC2 instance (and disk), VPC, subnet, IGW, route table, and security
 .
 ├── README.md
 ├── .gitignore
+├── .github/workflows/ci.yml      # Floci-based CI (deploy + destroy against an AWS emulator)
 ├── scripts/
 │   ├── deploy.sh                 # CloudShell / Linux deploy
 │   └── destroy.sh                # CloudShell / Linux destroy
 └── terraform/
-    ├── main.tf                   # Provider, S3 backend, Ubuntu 24.04 ARM64 AMI lookup
+    ├── main.tf                   # Provider + S3 backend
     ├── variables.tf
     ├── vpc.tf                    # VPC, public subnet, IGW, route table
     ├── security_group.tf         # SSH + 8080 from your IP
@@ -164,4 +175,17 @@ Removes the EC2 instance (and disk), VPC, subnet, IGW, route table, and security
 
 **Can't reach :8080** — confirm Hermes is actually listening on 8080 on the instance, and your IP matches the security group.
 
-**Instance got replaced on a later `apply`** — `most_recent = true` on the AMI lookup means a newer Ubuntu image can trigger replacement (data on the disk is lost). Review every plan before applying.
+**Instance planned for replacement** — the AMI is pinned, so this means `ami_id` changed (e.g. `terraform.tfvars` was recreated and the AMI re-resolved). Restore the old `ami_id` and review every plan before applying.
+
+---
+
+## CI (Floci emulator)
+
+`.github/workflows/ci.yml` runs on every push. It starts the [Floci](https://github.com/floci-io/floci) AWS emulator (`ghcr.io/floci-io/floci:latest`, port 4566, falling back to `floci/floci:latest` on Docker Hub), uses dummy `test`/`test` credentials, then:
+
+1. creates the versioned S3 state bucket, an EC2 key pair, and a `terraform.tfvars`;
+2. generates git-ignored `provider_override.tf` / `backend_override.tf` that redirect the AWS provider and S3 backend to `localhost:4566` (the tracked production config is untouched);
+3. runs `./scripts/deploy.sh --ip 203.0.113.10 --auto-approve` and checks the Terraform outputs;
+4. runs `./scripts/destroy.sh --auto-approve` and checks that state, VPC and instance are gone.
+
+No real AWS account or AMI catalog is needed — CI passes Floci's `ami-ubuntu2404-arm64` alias as `ami_id`.

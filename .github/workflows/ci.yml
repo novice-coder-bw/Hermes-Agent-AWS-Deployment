@@ -1,0 +1,188 @@
+name: CI (Floci)
+
+# Runs the real deploy.sh / destroy.sh against the Floci AWS emulator.
+# Nothing here touches real AWS: credentials are dummy and every endpoint is
+# redirected to http://localhost:4566 through generated *_override.tf files
+# (git-ignored), so the tracked production Terraform stays untouched.
+on:
+  push:
+
+permissions:
+  contents: read
+
+env:
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: eu-north-1
+  AWS_REGION: eu-north-1
+  AWS_ENDPOINT_URL: http://localhost:4566
+  AWS_PAGER: ""
+  FLOCI_ENDPOINT: http://localhost:4566
+  STATE_BUCKET: hermes-agent-tfstate   # must match backend "s3" bucket in terraform/main.tf
+  # Floci maps this alias to an ARM64 Ubuntu 24.04 image; real AMI IDs also work
+  # (unknown IDs fall back to Floci's default image).
+  CI_AMI_ID: ami-ubuntu2404-arm64
+  CI_KEY_PAIR: hermes-ci-key
+
+jobs:
+  floci-deploy-destroy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false   # keep plain stdout for `terraform output -raw`
+
+      - name: Start Floci
+        run: |
+          IMAGE=ghcr.io/floci-io/floci:latest
+          docker pull "$IMAGE" || { echo "ghcr pull failed, falling back to Docker Hub"; IMAGE=floci/floci:latest; docker pull "$IMAGE"; }
+          # Docker socket + root so EC2 RunInstances can launch containers if mock mode is off.
+          # EC2 mock mode keeps CI fast and independent of pulling OS images.
+          docker run -d --name floci --user root \
+            -p 4566:4566 \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -e FLOCI_SERVICES_EC2_MOCK=true \
+            "$IMAGE"
+
+      - name: Wait for Floci
+        run: |
+          for i in $(seq 1 60); do
+            if aws s3api list-buckets >/dev/null 2>&1; then echo "Floci is up"; exit 0; fi
+            sleep 2
+          done
+          docker logs floci || true
+          echo "Floci did not become ready" >&2
+          exit 1
+
+      - name: Prerequisites (state bucket, key pair, AMI, tfvars)
+        run: |
+          # 1. Versioned S3 state bucket (non-us-east-1 regions need LocationConstraint)
+          aws s3api create-bucket --bucket "$STATE_BUCKET" \
+            --create-bucket-configuration LocationConstraint=eu-north-1
+          aws s3api put-bucket-versioning --bucket "$STATE_BUCKET" \
+            --versioning-configuration Status=Enabled
+
+          # 2. Dummy EC2 key pair
+          aws ec2 create-key-pair --key-name "$CI_KEY_PAIR" >/dev/null
+
+          # 3. AMI: Floci resolves catalog aliases to Docker images, so there is nothing to
+          #    register. Best-effort lookup just to log what Floci knows about it.
+          aws ec2 describe-images --image-ids "$CI_AMI_ID" >/dev/null 2>&1 \
+            || echo "AMI $CI_AMI_ID not in describe-images (fine: RunInstances resolves it from Floci's catalog)"
+
+          # 4. tfvars consumed by deploy.sh (ami_id pre-set, so no SSM lookup happens)
+          cat > terraform/terraform.tfvars <<TFVARS
+          aws_region    = "eu-north-1"
+          key_pair_name = "${CI_KEY_PAIR}"
+          ami_id        = "${CI_AMI_ID}"
+          instance_type = "t4g.small"
+          TFVARS
+          cat terraform/terraform.tfvars
+
+      - name: Point Terraform at Floci (CI-only overrides)
+        run: |
+          cat > terraform/provider_override.tf <<'HCL'
+          provider "aws" {
+            access_key                  = "test"
+            secret_key                  = "test"
+            skip_credentials_validation = true
+            skip_metadata_api_check     = true
+            skip_requesting_account_id  = true
+            skip_region_validation      = true
+            s3_use_path_style           = true
+
+            endpoints {
+              ec2 = "http://localhost:4566"
+              s3  = "http://localhost:4566"
+              sts = "http://localhost:4566"
+            }
+          }
+          HCL
+
+          cat > terraform/backend_override.tf <<'HCL'
+          terraform {
+            backend "s3" {
+              access_key                  = "test"
+              secret_key                  = "test"
+              use_path_style              = true
+              skip_credentials_validation = true
+              skip_metadata_api_check     = true
+              skip_requesting_account_id  = true
+              skip_region_validation      = true
+              skip_s3_checksum            = true
+
+              endpoints = {
+                s3  = "http://localhost:4566"
+                sts = "http://localhost:4566"
+              }
+            }
+          }
+          HCL
+
+      - name: Deploy (scripts/deploy.sh)
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/deploy.sh --ip 203.0.113.10 --auto-approve
+
+      - name: Verify Terraform outputs
+        working-directory: terraform
+        run: |
+          set -euo pipefail
+          terraform output
+
+          INSTANCE_ID=$(terraform output -raw instance_id)
+          VPC_ID=$(terraform output -raw vpc_id)
+          SUBNET_ID=$(terraform output -raw public_subnet_id)
+          AMI=$(terraform output -raw ami_id)
+
+          [[ "$INSTANCE_ID" == i-*      ]] || { echo "bad instance_id: $INSTANCE_ID"; exit 1; }
+          [[ "$VPC_ID"      == vpc-*    ]] || { echo "bad vpc_id: $VPC_ID"; exit 1; }
+          [[ "$SUBNET_ID"   == subnet-* ]] || { echo "bad subnet id: $SUBNET_ID"; exit 1; }
+          [[ "$AMI" == "$CI_AMI_ID"     ]] || { echo "ami_id output '$AMI' != '$CI_AMI_ID'"; exit 1; }
+
+          # Resources really exist in the emulator
+          DETAILS=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].[InstanceType,KeyName,ImageId]' --output text)
+          echo "instance: $DETAILS"
+          [[ "$DETAILS" == *t4g.small* ]] || { echo "unexpected instance type"; exit 1; }
+
+          PORTS=$(aws ec2 describe-security-groups \
+            --query "SecurityGroups[?GroupName=='hermes-agent-sg'].IpPermissions[].FromPort" --output text)
+          echo "security group ingress ports: $PORTS"
+          [[ "$PORTS" == *22* && "$PORTS" == *8080* && "$PORTS" != *443* ]] || { echo "unexpected SG rules"; exit 1; }
+
+          # State landed in the (emulated) S3 backend
+          aws s3api head-object --bucket "$STATE_BUCKET" --key hermes-agent/terraform.tfstate >/dev/null
+          echo "state object present"
+
+          # Remember IDs for the teardown check
+          echo "INSTANCE_ID=$INSTANCE_ID" >> "$GITHUB_ENV"
+          echo "VPC_ID=$VPC_ID" >> "$GITHUB_ENV"
+
+      - name: Destroy (scripts/destroy.sh)
+        run: ./scripts/destroy.sh --auto-approve
+
+      - name: Verify clean teardown
+        working-directory: terraform
+        run: |
+          set -euo pipefail
+          REMAINING=$(terraform state list || true)
+          if [[ -n "$REMAINING" ]]; then echo "Resources left in state:"; echo "$REMAINING"; exit 1; fi
+
+          if aws ec2 describe-vpcs --vpc-ids "$VPC_ID" >/dev/null 2>&1; then
+            echo "VPC $VPC_ID still exists"; exit 1
+          fi
+
+          STATE=$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+            --query 'Reservations[0].Instances[0].State.Name' --output text 2>/dev/null || echo gone)
+          [[ "$STATE" == "gone" || "$STATE" == "terminated" || "$STATE" == "None" ]] \
+            || { echo "Instance $INSTANCE_ID still in state: $STATE"; exit 1; }
+          echo "Clean teardown verified"
+
+      - name: Floci logs (on failure)
+        if: failure()
+        run: docker logs floci | tail -n 200

@@ -6,7 +6,7 @@
 #       Only set it here if you want to override it manually.
 # ─────────────────────────────────────────────────────────────────────────────
 
-aws_region   = "us-east-1"
+aws_region   = "eu-north-1"
 project_name = "hermes-agent"
 
 # REQUIRED: name of an existing EC2 key pair (create it in the EC2 console)
@@ -15,8 +15,15 @@ key_pair_name = "hermes-key"
 # Network
 vpc_cidr           = "10.0.0.0/16"
 public_subnet_cidr = "10.0.1.0/24"
-availability_zone  = "us-east-1a"
+availability_zone  = "eu-north-1a"
 
 # Instance
 instance_type = "t4g.small"
 volume_size   = 20
+
+# AMI: Ubuntu 24.04 ARM64. Leave unset and deploy.sh resolves the current official
+# image from Canonical's public SSM parameter ONCE and pins it here, so later
+# applies never replace the instance. To pin by hand:
+#   aws ssm get-parameter --region eu-north-1 --query Parameter.Value --output text \
+#     --name /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+# ami_id = "ami-xxxxxxxxxxxxxxxxx"

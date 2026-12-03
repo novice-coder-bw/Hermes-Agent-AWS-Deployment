@@ -48,10 +48,33 @@ fi
 info "Allowed CIDR (SSH + 8080): ${YOUR_IP_CIDR}"
 
 # ── tfvars ────────────────────────────────────────────────────────────────────
-if [[ ! -f "$TF_DIR/terraform.tfvars" ]]; then
+TFVARS="$TF_DIR/terraform.tfvars"
+if [[ ! -f "$TFVARS" ]]; then
   warn "terraform.tfvars not found — copying from example."
-  cp "$TF_DIR/terraform.tfvars.example" "$TF_DIR/terraform.tfvars"
+  cp "$TF_DIR/terraform.tfvars.example" "$TFVARS"
   warn "Using key_pair_name from the example. Edit terraform/terraform.tfvars if your key pair has a different name."
+fi
+
+REGION=$(sed -nE 's/^[[:space:]]*aws_region[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$TFVARS" | head -n1)
+REGION="${REGION:-eu-north-1}"
+export AWS_DEFAULT_REGION="$REGION"
+
+# ── AMI pinning ───────────────────────────────────────────────────────────────
+# The AMI is pinned in terraform.tfvars (no most_recent lookup in Terraform), so a
+# newer Ubuntu image can never trigger an instance replacement on a later apply.
+# Resolved once: AMI_ID env var wins, otherwise Canonical's public SSM parameter.
+if ! grep -qE '^[[:space:]]*ami_id[[:space:]]*=' "$TFVARS"; then
+  AMI="${AMI_ID:-}"
+  if [[ -z "$AMI" ]]; then
+    step "Resolving Ubuntu 24.04 ARM64 AMI for ${REGION} (one-time)..."
+    AMI=$(aws ssm get-parameter --region "$REGION" \
+      --name /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id \
+      --query Parameter.Value --output text) || error "Could not resolve AMI. Set ami_id in terraform.tfvars or export AMI_ID."
+  fi
+  printf '\nami_id = "%s"\n' "$AMI" >> "$TFVARS"
+  info "Pinned ami_id = ${AMI} in terraform.tfvars"
+else
+  info "Using ami_id already pinned in terraform.tfvars"
 fi
 
 # ── Terraform ─────────────────────────────────────────────────────────────────

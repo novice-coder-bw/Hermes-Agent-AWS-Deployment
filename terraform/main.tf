@@ -14,40 +14,10 @@ terraform {
   backend "s3" {
     bucket = "hermes-agent-tfstate" # user will change to a unique name
     key    = "hermes-agent/terraform.tfstate"
-    region = "us-east-1"
+    region = "eu-north-1"
   }
 }
 
 provider "aws" {
   region = var.aws_region
-}
-
-# ─────────────────────────────────────────────
-# Data Sources
-# ─────────────────────────────────────────────
-
-# Latest Ubuntu 24.04 LTS ARM64 AMI (Graviton / t4g)
-data "aws_ami" "ubuntu_24_04_arm64" {
-  most_recent = true
-  owners      = ["099720109477"] # Canonical
-
-  filter {
-    name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-arm64-server-*"]
-  }
-
-  filter {
-    name   = "architecture"
-    values = ["arm64"]
-  }
-
-  filter {
-    name   = "virtualization-type"
-    values = ["hvm"]
-  }
-
-  filter {
-    name   = "root-device-type"
-    values = ["ebs"]
-  }
 }

@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region to deploy resources (must match the backend region unless you edit main.tf)"
   type        = string
-  default     = "us-east-1"
+  default     = "eu-north-1"
 }
 
 variable "project_name" {
@@ -25,7 +25,18 @@ variable "public_subnet_cidr" {
 variable "availability_zone" {
   description = "Availability zone for the subnet"
   type        = string
-  default     = "us-east-1a"
+  default     = "eu-north-1a"
+}
+
+variable "ami_id" {
+  description = "Ubuntu 24.04 ARM64 AMI ID for the region. Pinned on purpose (no most_recent lookup) so a new Canonical image never replaces the instance. deploy.sh resolves it once and writes it to terraform.tfvars; override via tfvars or AMI_ID."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^ami-[0-9a-z-]+$", var.ami_id))
+    error_message = "ami_id must be set to an AMI ID (ami-...). Run ./scripts/deploy.sh (it resolves and pins one) or set ami_id in terraform.tfvars."
+  }
 }
 
 variable "instance_type" {

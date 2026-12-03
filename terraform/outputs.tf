@@ -19,8 +19,8 @@ output "instance_public_ip" {
 }
 
 output "ami_id" {
-  description = "Ubuntu 24.04 ARM64 AMI used for the instance"
-  value       = data.aws_ami.ubuntu_24_04_arm64.id
+  description = "AMI the instance was launched from"
+  value       = aws_instance.hermes_agent.ami
 }
 
 output "ssh_command" {

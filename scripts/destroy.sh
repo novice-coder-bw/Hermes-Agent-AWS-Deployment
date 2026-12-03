@@ -28,11 +28,21 @@ warn "This will DESTROY: EC2 instance (and its 20 GB disk), VPC, subnet, IGW, ro
 warn "Anything stored only on the instance will be lost."
 echo ""
 
-# your_ip_cidr is a required variable but irrelevant for destroy
+# your_ip_cidr, ami_id and key_pair_name are required/validated variables but irrelevant
+# for destroy, so dummy values are used for any that terraform.tfvars doesn't provide
+# (e.g. after a CloudShell reset).
+EXTRA_VARS=(-var="your_ip_cidr=0.0.0.0/32")
+if ! grep -qE '^[[:space:]]*ami_id[[:space:]]*=' terraform.tfvars 2>/dev/null; then
+  EXTRA_VARS+=(-var="ami_id=ami-destroy-placeholder")
+fi
+if ! grep -qE '^[[:space:]]*key_pair_name[[:space:]]*=' terraform.tfvars 2>/dev/null; then
+  EXTRA_VARS+=(-var="key_pair_name=destroy-placeholder")
+fi
+
 if [[ "$AUTO_APPROVE" == "--auto-approve" ]]; then
-  terraform destroy -var="your_ip_cidr=0.0.0.0/32" -auto-approve
+  terraform destroy "${EXTRA_VARS[@]}" -auto-approve
 else
-  terraform destroy -var="your_ip_cidr=0.0.0.0/32"
+  terraform destroy "${EXTRA_VARS[@]}"
 fi
 
 info "All resources destroyed."
